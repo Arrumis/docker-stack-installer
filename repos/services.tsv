@@ -1,6 +1,7 @@
 # サービス名	リポジトリディレクトリ	設定ファイル	追加Composeファイル(任意)	旧Composeファイル(任意)
 # 追加Composeファイルは、サービス用リポジトリ相対、親リポジトリ相対、絶対パスの順で解決します。
 infra-reverse-proxy	infra-reverse-proxy	.env.local
+infra-cloudflared	infra-cloudflared	.env.local
 app-wordpress	app-wordpress	.env.local	overrides/app-wordpress.runtime.yaml
 app-ttrss	app-ttrss	.env.local	overrides/app-ttrss.runtime.yaml
 infra-fail2ban	infra-fail2ban	.env.local

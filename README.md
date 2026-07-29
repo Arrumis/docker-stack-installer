@@ -1,6 +1,6 @@
 # docker-stack-installer
 
-複数の Docker サービス用リポジトリをまとめて準備、設定、起動、確認する親リポジトリです。
+複数のコンテナサービス用リポジトリをまとめて準備、設定、起動、確認する親リポジトリです。
 各サービスのリポジトリを正本として扱い、この親リポジトリは全体をつなぐ入口になります。
 
 ## 対象リポジトリ
@@ -8,14 +8,19 @@
 標準では次を扱います。
 
 - `infra-reverse-proxy`: 公開入口と証明書
-- `infra-fail2ban`: 攻撃元 IP アドレスの遮断と Discord 通知
+- `infra-cloudflared`: クラウドフレアトンネル（トークン設定後に対象へ追加）
+- `infra-fail2ban`: 攻撃元アドレスの遮断とチャット通知
 - `infra-munin`: 監視画面
-- `app-wordpress`: WordPress
-- `app-ttrss`: Tiny Tiny RSS
+- `app-wordpress`: ブログ
+- `app-ttrss`: 記事購読機能（既定では除外、必要時のみ起動）
 - `app-tategaki`: 縦書き小説リーダー
-- `app-syncthing`: Syncthing
-- `app-openvpn`: OpenVPN Access Server
-- `app-mirakurun-epgstation`: Mirakurun と EPGStation
+- `app-syncthing`: ファイル同期機能
+- `app-openvpn`: 遠隔接続サーバー（既定では除外、テイルスケールを常用）
+- `app-mirakurun-epgstation`: テレビ視聴と番組録画の管理機能
+
+既定では `infra-cloudflared`、`app-ttrss`、`app-openvpn` を起動対象から外します。
+クラウドフレアトンネルを使う場合は、`infra-cloudflared/.env.local`へトークンを設定してから
+`EXCLUDED_SERVICES`から`infra-cloudflared`を外します。
 
 ## 最短手順
 
@@ -32,7 +37,7 @@ bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates c
 - `stack.env.local` と `stack.service.env.local` を作る
 - 各サービスの `.env.local` を作る
 - 対話式で必要な値を聞く
-- Docker サービスを起動する
+- コンテナサービスを起動する
 - 起動確認を行う
 
 途中で聞かれる主な内容:
@@ -41,11 +46,11 @@ bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates c
 - 証明書通知を受け取るメールアドレス
 - 永続データの保存先
 - 録画ファイルの保存先
-- Basic 認証のユーザー名とパスワード
-- OpenVPN 管理者パスワード
+- 簡易認証のユーザー名とパスワード
+- 遠隔接続サーバーの管理者パスワード
 - 今回インストールしないサービス
 
-分からない項目は Enter で既定値を使えます。
+分からない項目は入力確定キーで既定値を使えます。
 
 ## 後から再実行する場合
 
@@ -72,7 +77,7 @@ nano stack.service.env.local
 
 ## 変更する値
 
-公開用の見本には、GitHub に上げてもよい仮の値だけを書いています。
+公開用の見本には、公開リポジトリに上げてもよい仮の値だけを書いています。
 実際の値は `stack.env.local` または `stack.service.env.local` に書きます。
 
 よく変更する値:
@@ -83,29 +88,29 @@ nano stack.service.env.local
 - `GLOBAL__HOST_DATA_ROOT`: 各サービスの永続データを置く親ディレクトリです。
 - `GLOBAL__RECORDED_ROOT`: 録画ファイルを置くディレクトリです。
 - `GLOBAL__BASIC_AUTH_USER` と `GLOBAL__BASIC_AUTH_PASSWORD`: 管理系画面の認証情報です。
-- `GLOBAL__DISCORD_WEBHOOK_URL`: fail2ban の通知先 Discord Webhook URL です。
+- `GLOBAL__DISCORD_WEBHOOK_URL`: 攻撃遮断通知の送信先アドレスです。
 
-パスワードや Discord Webhook URL は秘密値です。GitHub に上げるファイルへは書きません。
+パスワードや通知先アドレスは秘密値です。公開リポジトリに上げるファイルへは書きません。
 
-## 既存 HDD を使う場合
+## 既存ハードディスクを使う場合
 
 既存データを使う場合も、基本は対話式の導入を使います。
 このリポジトリのスクリプトは、既存データの削除や大規模なコピーを勝手には行いません。
 
 標準の保存先名:
 
-- WordPress: `wp/html`、`wp/db_data`
-- Tiny Tiny RSS: `ttrss/ttrss_app`、`ttrss/ttrss_db`、`ttrss/config.d`
-- tategaki: `tategaki`
-- Syncthing: `sync/config`、`sync/data`
-- OpenVPN: `openvpn`
-- Mirakurun / EPGStation: `mirakurun/*`、`epgstation/*`、`recorded`
+- ブログ: `wp/html`、`wp/db_data`
+- 記事購読機能: `ttrss/ttrss_app`、`ttrss/ttrss_db`、`ttrss/config.d`
+- 縦書き小説リーダー: `tategaki`
+- ファイル同期機能: `sync/config`、`sync/data`
+- 遠隔接続サーバー: `openvpn`
+- テレビ視聴・番組録画管理: `mirakurun/*`、`epgstation/*`、`recorded`
 
-WordPress のデータベースは、稼働中のディレクトリをそのままコピーせず、ダンプから復元します。
-詳しくは `app-wordpress` の README を見てください。
+ブログのデータベースは、稼働中のディレクトリをそのままコピーせず、ダンプから復元します。
+詳しくは`app-wordpress`の説明書を見てください。
 
 録画系はホスト側のチューナードライバや `pcscd` 停止が必要です。
-この部分だけは、Docker の外側にも変更が入ります。
+この部分だけは、コンテナの外側にも変更が入ります。
 
 ## 生成される控え
 
@@ -116,7 +121,7 @@ WordPress のデータベースは、稼働中のディレクトリをそのま�
 less local-install-summary.md
 ```
 
-このファイルは GitHub に上げない設定です。
+このファイルは公開リポジトリに上げない設定です。
 
 ## よく使う確認
 
@@ -132,7 +137,7 @@ less local-install-summary.md
 ./scripts/verify-stack.sh
 ```
 
-公開 URL を確認します。
+公開アドレスを確認します。
 
 ```bash
 ./scripts/check-public-urls.sh
@@ -140,6 +145,6 @@ less local-install-summary.md
 
 ## 補足
 
-- GitHub のコミット履歴が英語で分かりにくい場合は、`docs/COMMIT_HISTORY_JA.md` を見てください。
+- 過去のコミット内容は`docs/COMMIT_HISTORY_JA.md`の日本語メモで確認できます。
 - この親リポジトリだけで完結するのではなく、各サービス用リポジトリと合わせて使います。
-- 個別サービスの細かい設定は、それぞれの README と `.env.example` を確認します。
+- 個別サービスの細かい設定は、それぞれの説明書と`.env.example`を確認します。
