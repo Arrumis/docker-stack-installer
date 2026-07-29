@@ -8,14 +8,19 @@
 標準では次を扱います。
 
 - `infra-reverse-proxy`: 公開入口と証明書
+- `infra-cloudflared`: Cloudflare Tunnel（トークン設定後に対象へ追加）
 - `infra-fail2ban`: 攻撃元 IP アドレスの遮断と Discord 通知
 - `infra-munin`: 監視画面
 - `app-wordpress`: WordPress
-- `app-ttrss`: Tiny Tiny RSS
+- `app-ttrss`: Tiny Tiny RSS（既定では除外、必要時のみ起動）
 - `app-tategaki`: 縦書き小説リーダー
 - `app-syncthing`: Syncthing
-- `app-openvpn`: OpenVPN Access Server
+- `app-openvpn`: OpenVPN Access Server（既定では除外、Tailscaleを常用）
 - `app-mirakurun-epgstation`: Mirakurun と EPGStation
+
+既定では `infra-cloudflared`、`app-ttrss`、`app-openvpn` を起動対象から外します。
+Cloudflare Tunnelを使う場合は、`infra-cloudflared/.env.local`へトークンを設定してから
+`EXCLUDED_SERVICES`から`infra-cloudflared`を外します。
 
 ## 最短手順
 
