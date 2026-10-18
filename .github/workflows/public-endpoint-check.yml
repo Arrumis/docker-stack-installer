@@ -46,14 +46,14 @@ on:
         description: "EPGStation のホスト名"
         required: true
         default: "epgstation.sample.com"
-      basic_auth_user:
-        description: "Basic 認証ユーザー名。不要なら空欄"
+      authenticated_check:
+        description: "Secretsを使って認証付き検査を行う"
+        type: boolean
         required: false
-        default: ""
-      basic_auth_password:
-        description: "Basic 認証パスワード。不要なら空欄"
-        required: false
-        default: ""
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -71,23 +71,45 @@ jobs:
           } >> stack.env.local
 
       - name: proxy env を準備
+        env:
+          ROOT_HOST: ${{ inputs.root_host }}
+          TTRSS_HOST: ${{ inputs.ttrss_host }}
+          MUNIN_HOST: ${{ inputs.munin_host }}
+          TATEGAKI_HOST: ${{ inputs.tategaki_host }}
+          SYNCTHING_HOST: ${{ inputs.syncthing_host }}
+          OPENVPN_HOST: ${{ inputs.openvpn_host }}
+          TRAEFIK_HOST: ${{ inputs.traefik_host }}
+          MIRAKURUN_HOST: ${{ inputs.mirakurun_host }}
+          EPGREC_HOST: ${{ inputs.epgrec_host }}
+          EPGSTATION_HOST: ${{ inputs.epgstation_host }}
         run: |
-          mkdir -p infra-reverse-proxy
-          cat > infra-reverse-proxy/.env.local <<'EOF'
-          DOMAIN=sample.com
-          ROOT_HOST=${{ inputs.root_host }}
-          TTRSS_HOST=${{ inputs.ttrss_host }}
-          MUNIN_HOST=${{ inputs.munin_host }}
-          TATEGAKI_HOST=${{ inputs.tategaki_host }}
-          SYNCTHING_HOST=${{ inputs.syncthing_host }}
-          OPENVPN_HOST=${{ inputs.openvpn_host }}
-          TRAEFIK_HOST=${{ inputs.traefik_host }}
-          MIRAKURUN_HOST=${{ inputs.mirakurun_host }}
-          EPGREC_HOST=${{ inputs.epgrec_host }}
-          EPGSTATION_HOST=${{ inputs.epgstation_host }}
-          BASIC_AUTH_USER=${{ inputs.basic_auth_user }}
-          BASIC_AUTH_PASSWORD=${{ inputs.basic_auth_password }}
-          EOF
+          python3 - <<'PYENV'
+          import os
+          from pathlib import Path
+          import re
+          names = "ROOT_HOST TTRSS_HOST MUNIN_HOST TATEGAKI_HOST SYNCTHING_HOST OPENVPN_HOST TRAEFIK_HOST MIRAKURUN_HOST EPGREC_HOST EPGSTATION_HOST".split()
+          lines = ["DOMAIN=sample.com"]
+          for name in names:
+              value = os.environ[name]
+              if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", value):
+                  raise SystemExit("ホスト名の形式が不正です。")
+              lines.append(name + "=" + value)
+          os.umask(0o077)
+          Path("infra-reverse-proxy").mkdir(exist_ok=True)
+          Path("infra-reverse-proxy/.env.local").write_text("\n".join(lines) + "\n")
+          PYENV
 
       - name: 公開URLを確認
-        run: bash ./scripts/check-public-urls.sh
+        env:
+          REQUIRE_AUTHENTICATED_CHECK: ${{ inputs.authenticated_check }}
+          PUBLIC_CHECK_BASIC_AUTH_USER: ${{ secrets.PUBLIC_CHECK_BASIC_AUTH_USER }}
+          PUBLIC_CHECK_BASIC_AUTH_PASSWORD: ${{ secrets.PUBLIC_CHECK_BASIC_AUTH_PASSWORD }}
+        run: |
+          if [[ "${REQUIRE_AUTHENTICATED_CHECK}" == "true" && ( -z "${PUBLIC_CHECK_BASIC_AUTH_USER}" || -z "${PUBLIC_CHECK_BASIC_AUTH_PASSWORD}" ) ]]; then
+            echo "認証付き検査に必要なSecretsが未設定です。" >&2
+            exit 1
+          fi
+          if [[ "${REQUIRE_AUTHENTICATED_CHECK}" != "true" ]]; then
+            unset PUBLIC_CHECK_BASIC_AUTH_USER PUBLIC_CHECK_BASIC_AUTH_PASSWORD
+          fi
+          bash ./scripts/check-public-urls.sh
