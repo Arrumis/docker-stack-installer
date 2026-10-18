@@ -67,6 +67,7 @@ env_set_file() {
   local key="$2"
   local value="$3"
 
+  umask 077
   if [[ ! -f "${file_path}" ]]; then
     touch "${file_path}"
   fi
@@ -76,6 +77,7 @@ env_set_file() {
   else
     printf '%s=%s\n' "${key}" "${value}" >>"${file_path}"
   fi
+  chmod 600 "${file_path}"
 }
 
 service_env_prefix() {
@@ -627,6 +629,12 @@ legacy_compose_args() {
 run_new_compose() {
   local service_name="$1"
   shift
+  if [[ "${1:-}" == "up" || "${1:-}" == "create" || "${1:-}" == "run" ]]; then
+    local secrets_check="$(service_abs_dir "${service_name}")/scripts/init-secrets.py"
+    if [[ -f "${secrets_check}" ]]; then
+      python3 "${secrets_check}" --check || return 1
+    fi
+  fi
   mapfile -t compose_args < <(service_compose_args "${service_name}")
   docker compose "${compose_args[@]}" "$@"
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set +x
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,16 +55,21 @@ check_url() {
     -w '%{http_code}'
   )
   local status
+  local auth_header=""
 
   if [[ -n "${auth_user}" && -n "${auth_password}" ]]; then
-    curl_args+=(--user "${auth_user}:${auth_password}")
+    auth_header="$(printf '%s:%s' "${auth_user}" "${auth_password}" | base64 | tr -d '\n')"
   fi
 
-  status="$(curl "${curl_args[@]}" "${url}" || true)"
+  if [[ -n "${auth_header}" ]]; then
+    status="$(printf 'header = "Authorization: Basic %s"\n' "${auth_header}" | curl --config - "${curl_args[@]}" "${url}" || true)"
+  else
+    status="$(curl "${curl_args[@]}" "${url}" || true)"
+  fi
 
   if [[ "${status}" =~ ^([23][0-9][0-9])$ ]]; then
     echo "OK ${label}: ${url}"
-  elif [[ "${expected_unauthorized}" == "1" && "${status}" == "401" ]]; then
+  elif [[ "${expected_unauthorized}" == "1" && -z "${auth_password}" && "${status}" == "401" ]]; then
     echo "OK ${label}: ${url} (401 unauthorized as expected)"
   else
     echo "NG ${label}: ${url} (status=${status:-curl-error})"
@@ -82,8 +88,8 @@ traefik_host="$(env_value "${reverse_proxy_env}" "TRAEFIK_HOST" "traefik.${domai
 mirakurun_host="$(env_value "${reverse_proxy_env}" "MIRAKURUN_HOST" "mirakurun.${domain}")"
 epgrec_host="$(env_value "${reverse_proxy_env}" "EPGREC_HOST" "epgrec.${domain}")"
 epgstation_host="$(env_value "${reverse_proxy_env}" "EPGSTATION_HOST" "${epgrec_host}")"
-basic_auth_user="$(env_value "${reverse_proxy_env}" "BASIC_AUTH_USER" "")"
-basic_auth_password="$(env_value "${reverse_proxy_env}" "BASIC_AUTH_PASSWORD" "")"
+basic_auth_user="${PUBLIC_CHECK_BASIC_AUTH_USER:-$(env_value "${reverse_proxy_env}" "BASIC_AUTH_USER" "")}"
+basic_auth_password="${PUBLIC_CHECK_BASIC_AUTH_PASSWORD:-$(env_value "${reverse_proxy_env}" "BASIC_AUTH_PASSWORD" "")}"
 
 check_url "wordpress" "https://${root_host}/"
 check_url "ttrss" "https://${ttrss_host}/tt-rss/"

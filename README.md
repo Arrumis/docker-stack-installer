@@ -148,3 +148,7 @@ less local-install-summary.md
 - 過去のコミット内容は`docs/COMMIT_HISTORY_JA.md`の日本語メモで確認できます。
 - この親リポジトリだけで完結するのではなく、各サービス用リポジトリと合わせて使います。
 - 個別サービスの細かい設定は、それぞれの説明書と`.env.example`を確認します。
+
+## 安全な運用への変更
+
+新規DBの認証情報は各サービスのscripts/init-secrets.pyで生成し、既存DBがある場合の初期値自動変更は拒否します。対応するサービスリポジトリを先に更新してください。公開URL確認のActionsでは通常のパスワード入力を廃止しました。認証付き検査にはRepository SecretsのPUBLIC_CHECK_BASIC_AUTH_USERとPUBLIC_CHECK_BASIC_AUTH_PASSWORDを設定し、authenticated_checkを有効にしてください。Secrets不足は失敗、認証付き検査の401も失敗です。無効時は認証なしでの検査のみ行います。

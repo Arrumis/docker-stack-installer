@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
@@ -88,8 +89,7 @@ random_secret() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -hex 16
   else
-    tr -dc 'a-zA-Z0-9' </dev/urandom | head -c 32
-    printf '\n'
+    python3 -c 'import secrets; print(secrets.token_hex(32))'
   fi
 }
 
@@ -145,12 +145,23 @@ primary_ip() {
 HOST_IFACE="$(primary_interface || true)"
 HOST_IP="$(primary_ip || true)"
 HOST_SHORTNAME="$(hostname -s 2>/dev/null || hostname)"
-MUNIN_PROXY_UPSTREAM="${HOST_IP:-127.0.0.1}:8081"
+MUNIN_PROXY_UPSTREAM="127.0.0.1:8081"
 
 STACK_ENV_PATH="${STACK_ENV_FILE}"
 if [[ -n "${EXCLUDED_SERVICES_OVERRIDE}" ]]; then
   env_set_file "${STACK_ENV_PATH}" "EXCLUDED_SERVICES" "\"${EXCLUDED_SERVICES_OVERRIDE}\""
 fi
+
+# 既存DBに対し、起動設定だけを新しいパスワードへ変更しない。
+for guarded_service in app-wordpress app-ttrss app-mirakurun-epgstation; do
+  guarded_dir="$(service_abs_dir "${guarded_service}")"
+  if [[ -f "${guarded_dir}/scripts/init-secrets.py" ]]; then
+    python3 "${guarded_dir}/scripts/init-secrets.py"
+  else
+    echo "認証情報の初期化に対応したサービス版へ更新してください: ${guarded_service}" >&2
+    exit 1
+  fi
+done
 
 reverse_proxy_env="$(service_abs_dir "infra-reverse-proxy")/$(service_env_file "infra-reverse-proxy")"
 env_set_file "${reverse_proxy_env}" "DOMAIN" "${DOMAIN}"
@@ -181,11 +192,11 @@ env_set_if_placeholder "${reverse_proxy_env}" "BASIC_AUTH_PASSWORD" "${BASIC_AUT
 wordpress_env="$(service_abs_dir "app-wordpress")/$(service_env_file "app-wordpress")"
 env_set_if_placeholder_or_default "${wordpress_env}" "WORDPRESS_DB_NAME" "wp-db" "wordpress"
 env_set_if_placeholder_or_default "${wordpress_env}" "WORDPRESS_DB_USER" "wp-db-user" "wordpress"
-env_set_if_placeholder "${wordpress_env}" "WORDPRESS_DB_PASSWORD" "wp-db-pw"
-env_set_if_placeholder "${wordpress_env}" "MYSQL_ROOT_PASSWORD" "mysql-root-pw"
+env_set_if_placeholder "${wordpress_env}" "WORDPRESS_DB_PASSWORD" "$(random_secret)"
+env_set_if_placeholder "${wordpress_env}" "MYSQL_ROOT_PASSWORD" "$(random_secret)"
 
 ttrss_env="$(service_abs_dir "app-ttrss")/$(service_env_file "app-ttrss")"
-env_set_if_placeholder "${ttrss_env}" "TTRSS_DB_PASS" "password"
+env_set_if_placeholder "${ttrss_env}" "TTRSS_DB_PASS" "$(random_secret)"
 env_set_file "${ttrss_env}" "TTRSS_SELF_URL_PATH" "${PUBLIC_SCHEME}://ttrss.${DOMAIN}/tt-rss/"
 
 munin_env="$(service_abs_dir "infra-munin")/$(service_env_file "infra-munin")"
@@ -206,8 +217,8 @@ if [[ -n "${OPENVPN_ADMIN_PASSWORD}" ]]; then
 fi
 
 epg_env="$(service_abs_dir "app-mirakurun-epgstation")/$(service_env_file "app-mirakurun-epgstation")"
-env_set_if_placeholder "${epg_env}" "EPG_DB_PASSWORD" "epgstation"
-env_set_if_placeholder "${epg_env}" "EPG_DB_ROOT_PASSWORD" "epgstation"
+env_set_if_placeholder "${epg_env}" "EPG_DB_PASSWORD" "$(random_secret)"
+env_set_if_placeholder "${epg_env}" "EPG_DB_ROOT_PASSWORD" "$(random_secret)"
 
 for service_name in \
   "infra-reverse-proxy" \
@@ -219,6 +230,10 @@ for service_name in \
   "app-mirakurun-epgstation"
 do
   apply_unified_overrides_for_service "${service_name}"
+  secrets_check="$(service_abs_dir "${service_name}")/scripts/init-secrets.py"
+  if [[ -f "${secrets_check}" ]]; then
+    python3 "${secrets_check}" --check
+  fi
 done
 
 cat <<EOF
