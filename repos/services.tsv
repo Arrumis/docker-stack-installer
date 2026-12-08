@@ -11,5 +11,5 @@ app-openvpn	app-openvpn	.env.local	overrides/app-openvpn.runtime.yaml
 app-tategaki	app-tategaki	.env.local
 app-mirakurun-epgstation	app-mirakurun-epgstation	.env.local	auto
 app-tanaban	app-tanaban	.env			tanaban	optional
-app-imagegen	app-imagegen	.env				local
+app-imagegen	app-imagegen	.env				optional
 app-recorded-samba	app-recorded-samba	.env.local				local

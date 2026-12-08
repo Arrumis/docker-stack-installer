@@ -352,17 +352,26 @@ if service_requested app-tanaban; then
   fi
 fi
 
-for local_service in app-imagegen app-recorded-samba; do
-  if service_requested "${local_service}"; then
-    if running_services="$(run_new_compose "${local_service}" ps --status running --services)" &&
-       [[ -n "${running_services}" ]]; then
-      printf 'OK %s コンテナ\n' "${local_service}"
-    else
-      printf 'NG %s コンテナ\n' "${local_service}"
-      verify_status=1
-    fi
+if service_requested app-imagegen; then
+  imagegen_port="$(env_value app-imagegen IMAGEGEN_PORT 18188)"
+  imagegen_status="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${imagegen_port}/v1/models" || true)"
+  if run_new_compose app-imagegen ps --status running --services | grep -Fxq sd-server && [[ "${imagegen_status}" == 401 ]]; then
+    echo 'OK 画像生成APIの認証要求'
+  else
+    echo "NG 画像生成APIの認証要求: ${imagegen_status:-接続失敗}"
+    verify_status=1
   fi
-done
+fi
+
+if service_requested app-recorded-samba; then
+  if running_services="$(run_new_compose app-recorded-samba ps --status running --services)" &&
+     [[ -n "${running_services}" ]]; then
+    echo 'OK 録画 Samba コンテナ'
+  else
+    echo 'NG 録画 Samba コンテナ'
+    verify_status=1
+  fi
+fi
 
 verify_reverse_proxy
 verify_service_ports

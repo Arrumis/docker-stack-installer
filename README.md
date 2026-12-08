@@ -5,19 +5,21 @@
 
 ## 対象リポジトリ
 
-標準では次を扱います。
+対象サービスは次のとおりです。
 
 - `infra-reverse-proxy`: 公開入口と証明書
 - `infra-cloudflared`: クラウドフレアトンネル（トークン設定後に対象へ追加）
 - `infra-fail2ban`: 攻撃元アドレスの遮断とチャット通知
 - `infra-munin`: 監視画面
 - `app-wordpress`: ブログ
-- `app-ttrss`: 記事購読機能（既定では除外、必要時のみ起動）
+- `app-ttrss`: 記事購読機能（アーカイブ済み。既定では除外）
 - `app-tategaki`: 縦書き小説リーダー
 - `app-syncthing`: ファイル同期機能
-- `app-openvpn`: 遠隔接続サーバー（既定では除外、テイルスケールを常用）
+- `app-openvpn`: 遠隔接続サーバー（アーカイブ済み。既定では除外）
 - `app-mirakurun-epgstation`: テレビ視聴と番組録画の管理機能
 - `app-tanaban`: 棚番帳。非公開リポジトリから明示指定で導入
+- `app-imagegen`: ローカル画像生成 API。非公開リポジトリから明示指定で導入
+- `app-recorded-samba`: 録画ファイルの共有。ローカル構成を明示指定で使用
 
 既定では `infra-cloudflared`、`app-ttrss`、`app-openvpn` を除外します。
 `stack.env.local` の `EXCLUDED_SERVICES` で変更できます。
@@ -112,20 +114,26 @@ Traefik の `.env.local` に `TANABAN_HOST` と `TANABAN_GATEWAY_UPSTREAM` を�
 棚番帳の SQLite は専用ボリュームに保存されます。旧構成から移行する場合は別途、
 既存 SQLite のバックアップを取り、移行先で読み取れることを確認してから切り替えます。
 
-### 画像生成と録画 Samba を既存のローカル構成から使う
+### 画像生成を追加する
 
-`app-imagegen` と `app-recorded-samba` は、`STACK_ROOT` の下に配置済みの
-`compose.yaml` と設定ファイルを使用します。リポジトリの取得は行わず、サービス名を
-明示した場合のみ対象になります。
-
-- 画像生成は `.env`、GPU、`/mnt/llm-models` のマウント、モデルの配置が必要です。
-- 録画 Samba は `.env.local`、Samba のビルド元、録画ディレクトリのマウントが必要です。
-  起動するサーバーの LAN 設定と、既存 Samba とのポート重複を先に確認します。
+GitHub の非公開 `app-imagegen` を取得できる認証と、NVIDIA GPU、
+`/mnt/llm-models` のマウントが必要です。
 
 ```bash
+./scripts/bootstrap-repos.sh app-imagegen
+(cd ../app-imagegen && ./scripts/setup.sh)
 ./scripts/run-full-stack.sh --plan app-imagegen
-./scripts/run-full-stack.sh --plan app-recorded-samba
 ```
+
+画像生成リポジトリの README に沿ってモデルの配置とイメージの取得を済ませた後、
+`./scripts/run-full-stack.sh --skip-bootstrap app-imagegen` で起動します。
+API キー、モデル、生成画像は SSD 側に保存します。
+
+### 録画 Samba を既存のローカル構成から使う
+
+`STACK_ROOT` の下の `app-recorded-samba` に、`compose.yaml`、`.env.local` と
+Samba のビルド元を配置します。録画ディレクトリのマウントと、既存 Samba との
+ポート重複を確認した上で `./scripts/run-full-stack.sh --plan app-recorded-samba` を実行します。
 
 ### ホスト固有の Compose 設定
 

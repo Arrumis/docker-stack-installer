@@ -65,14 +65,14 @@ class ServiceSelectionTest(unittest.TestCase):
         self.assertIn("EXCLUDED_SERVICES=''", self.stack_env.read_text())
 
     def test_local_service_uses_existing_compose(self):
-        result = self.run_script('bootstrap-repos.sh', 'app-imagegen')
+        result = self.run_script('bootstrap-repos.sh', 'app-recorded-samba')
         self.assertNotEqual(result.returncode, 0)
-        service = self.stack / 'app-imagegen'
+        service = self.stack / 'app-recorded-samba'
         service.mkdir()
         (service / 'compose.yaml').touch()
-        result = self.run_script('bootstrap-repos.sh', 'app-imagegen')
+        result = self.run_script('bootstrap-repos.sh', 'app-recorded-samba')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('ローカル配置を使用: app-imagegen', result.stdout)
+        self.assertIn('ローカル配置を使用: app-recorded-samba', result.stdout)
         self.assertFalse((service / '.git').exists())
 
     def test_local_compose_override_is_loaded(self):
