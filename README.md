@@ -27,77 +27,60 @@
 サービス名をコマンドに明示すると、そのサービスだけを処理します。
 棚番帳、画像生成、録画 Samba は明示指定または `SERVICES` による指定で対象にできます。
 
-## 最短手順
+## 新しい Ubuntu PC に導入する
 
-Ubuntu 24.04 / 26.04 系の新しい環境では、まず次を実行します。
-
-```bash
-bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/Arrumis/docker-stack-installer/main/scripts/bootstrap-clean-ubuntu.sh | bash -s -- --owner Arrumis --guided'
-```
-
-このコマンドで行うこと:
-
-- 必要なパッケージを入れる
-- このリポジトリと各サービス用リポジトリを取得する
-- `stack.env.local` と `stack.service.env.local` を作る
-- 各サービスの `.env.local` を作る
-- 対話式で必要な値を聞く
-- コンテナサービスを起動する
-- 起動確認を行う
-
-途中で聞かれる主な内容:
-
-- 公開ドメイン名
-- 証明書通知を受け取るメールアドレス
-- 永続データの保存先
-- 録画ファイルの保存先
-- 簡易認証のユーザー名とパスワード
-- OpenVPN を選んだ場合の管理者パスワード
-- 今回インストールしないサービス
-
-分からない項目は入力確定キーで既定値を使えます。
-
-## 後から再実行する場合
-
-設定を直したあと、起動と確認をまとめて行います。
+Ubuntu 24.04 / 26.04 系で、まずリポジトリと設定ファイルを準備します。
+次は Cloudflare Tunnel を使う場合の例です。Tunnel を使わない場合は
+`--public-access tunnel` を省きます。
 
 ```bash
-cd ~/docker-stack/docker-stack-installer
-./scripts/run-full-stack.sh
+bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/Arrumis/docker-stack-installer/main/scripts/bootstrap-clean-ubuntu.sh | bash -s -- --owner Arrumis --guided --prepare-only --public-access tunnel'
 ```
 
-準備だけ行ってから手で設定したい場合:
+`--prepare-only` は必要なパッケージ、Docker グループ、リポジトリ、設定の見本を準備します。
+対話で指定したドメイン、保存先、認証設定は `stack.service.env.local` に保存されます。
+取得対象は `stack.env.local`、サービス設定の上書きは `stack.service.env.local` で確認します。
+初めて Docker グループに追加された場合は、一度ログインし直してから続けます。
 
-```bash
-bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates curl; curl -fsSL https://raw.githubusercontent.com/Arrumis/docker-stack-installer/main/scripts/bootstrap-clean-ubuntu.sh | bash -s -- --owner Arrumis --prepare-only'
-```
+### 起動前の設定
 
-その後で `stack.service.env.local` を編集します。
+- Tunnel を使う場合は、非公開の `infra-cloudflared` への取得権限を用意します。
+  `infra-cloudflared/.env.local` にコネクター用トークンを設定し、Cloudflare 側の公開ホスト名を
+  Traefik の Tunnel 用入口に対応付けます。Traefik の自動証明書取得は省略されます。
+- Traefik は起動時に DNS 認証用ファイルをマウントします。LAN などから Traefik に
+  直接 HTTPS 接続する場合は、LAN アドレスと有効な DNS 認証用トークンを設定します。
+  起動時のファイルの扱いは
+  [Traefik 側の手順](https://github.com/Arrumis/infra-reverse-proxy#使い方)を参照します。
+- Fail2ban で Cloudflare 側の遮断を使うには、IP リストと API 認証ファイルを設定します。
+  Discord の定期通知は別途登録します。 [Fail2ban 側の手順](https://github.com/Arrumis/infra-fail2ban#起動前の-cloudflare-連携)
+- 録画系を選ぶ場合は、チューナー、録画用ディスク、設定の保存先を用意します。
+
+**新規DBを使う場合は、準備後に初期設定を実行してから起動します。**
+次のドメインは設定した値に置き換えます。WordPress を別のホスト名に置く場合は
+`--root-host`、証明書の通知先を指定する場合は `--email` を加えます。
+公開URLが HTTP の場合は `--public-scheme http` を指定します。
 
 ```bash
 cd ~/docker-stack/docker-stack-installer
-vim stack.service.env.local
+./scripts/configure-default-envs.sh --domain example.com --public-scheme https
+./scripts/run-full-stack.sh --plan
 ./scripts/run-full-stack.sh
 ```
 
-### 起動対象を事前に確認する
+既存DBを移す場合は、移行元の認証と移行先の設定をそろえてから起動します。
+GitHub からの取得で入るのはサービスの構成です。データとローカルの認証設定は移行元から引き継ぎます。
+
+### 後から再実行する場合
+
+設定を整えた後は `./scripts/run-full-stack.sh` で起動と確認を行います。
+次の例はサービスの選択を確認し、ビルドや起動は実行しません。
 
 ```bash
 ./scripts/run-full-stack.sh --plan
 ./scripts/run-full-stack.sh --plan --no-build app-tategaki
 ```
 
-`--prepare-only` はパッケージ導入、Docker グループ設定、リポジトリ取得、設定作成まで進みます。
-`--plan` は取得済みのインストーラで、対象サービスと実行予定を表示します。
-
-### Cloudflare Tunnel 経由で公開する
-
-最短手順の末尾に `--public-access tunnel --prepare-only` を追加して準備します。
-GitHub で `infra-cloudflared` を取得できる認証が必要です。
-取得後に `infra-cloudflared/.env.local` にトークンを設定し、Cloudflare 側で公開ホスト名と
-Traefik の Tunnel 用入口を対応付けます。その後 `./scripts/run-full-stack.sh` を実行します。
-この方式では公開 URL は HTTPS になり、Traefik の自動証明書取得は省略されます。
-既存設定から切り替える場合は `stack.env.local` に `PUBLIC_ACCESS_MODE=tunnel` を記入します。
+ホスト側の Tailscale は別途設定します。Palworld はこのインストーラの対象外です。
 
 ### 棚番帳を追加する
 
@@ -176,7 +159,7 @@ Samba のビルド元を配置します。録画ディレクトリのマウン�
 詳しくは`app-wordpress`の説明書を見てください。
 
 録画系はホスト側のチューナードライバや `pcscd` 停止が必要です。
-この部分だけは、コンテナの外側にも変更が入ります。
+Munin を選んだ場合も、ホスト側の munin-node が準備されます。
 
 ## 生成される控え
 
