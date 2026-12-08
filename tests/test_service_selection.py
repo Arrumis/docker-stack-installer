@@ -34,7 +34,7 @@ class ServiceSelectionTest(unittest.TestCase):
         result = self.run_script('run-full-stack.sh', '--plan')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('app-wordpress', result.stdout)
-        for excluded in ('app-ttrss', 'app-openvpn', 'infra-cloudflared', 'app-tanaban'):
+        for excluded in ('app-ttrss', 'app-openvpn', 'infra-cloudflared', 'app-tanaban', 'app-imagegen', 'app-recorded-samba'):
             self.assertNotIn(excluded, result.stdout)
 
         result = self.run_script('run-full-stack.sh', '--plan', 'app-ttrss')
@@ -63,6 +63,17 @@ class ServiceSelectionTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('app-ttrss', result.stderr)
         self.assertIn("EXCLUDED_SERVICES=''", self.stack_env.read_text())
+
+    def test_local_service_uses_existing_compose(self):
+        result = self.run_script('bootstrap-repos.sh', 'app-imagegen')
+        self.assertNotEqual(result.returncode, 0)
+        service = self.stack / 'app-imagegen'
+        service.mkdir()
+        (service / 'compose.yaml').touch()
+        result = self.run_script('bootstrap-repos.sh', 'app-imagegen')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('ローカル配置を使用: app-imagegen', result.stdout)
+        self.assertFalse((service / '.git').exists())
 
     def test_local_compose_override_is_loaded(self):
         service = self.stack / 'app-tategaki'

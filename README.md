@@ -23,7 +23,7 @@
 `stack.env.local` の `EXCLUDED_SERVICES` で変更できます。
 `EXCLUDED_SERVICES=""` は既定対象のすべてを選びます。
 サービス名をコマンドに明示すると、そのサービスだけを処理します。
-棚番帳は明示指定または `SERVICES` による指定で対象にできます。
+棚番帳、画像生成、録画 Samba は明示指定または `SERVICES` による指定で対象にできます。
 
 ## 最短手順
 
@@ -111,6 +111,21 @@ GitHub の `tanaban` へのアクセス権が必要です。既定の 8080 番�
 Traefik の `.env.local` に `TANABAN_HOST` と `TANABAN_GATEWAY_UPSTREAM` を設定します。
 棚番帳の SQLite は専用ボリュームに保存されます。旧構成から移行する場合は別途、
 既存 SQLite のバックアップを取り、移行先で読み取れることを確認してから切り替えます。
+
+### 画像生成と録画 Samba を既存のローカル構成から使う
+
+`app-imagegen` と `app-recorded-samba` は、`STACK_ROOT` の下に配置済みの
+`compose.yaml` と設定ファイルを使用します。リポジトリの取得は行わず、サービス名を
+明示した場合のみ対象になります。
+
+- 画像生成は `.env`、GPU、`/mnt/llm-models` のマウント、モデルの配置が必要です。
+- 録画 Samba は `.env.local`、Samba のビルド元、録画ディレクトリのマウントが必要です。
+  起動するサーバーの LAN 設定と、既存 Samba とのポート重複を先に確認します。
+
+```bash
+./scripts/run-full-stack.sh --plan app-imagegen
+./scripts/run-full-stack.sh --plan app-recorded-samba
+```
 
 ### ホスト固有の Compose 設定
 

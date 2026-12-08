@@ -66,7 +66,14 @@ selection="$(list_target_services "$@")"
 mapfile -t target_services <<<"${selection}"
 
 if [[ "${PLAN_ONLY}" -eq 1 ]]; then
-  printf '対象サービス\n  %s\n' "${target_services[*]}"
+  printf '対象サービス\n'
+  for service_name in "${target_services[@]}"; do
+    if service_is_local "${service_name}"; then
+      printf '  %s（ローカル配置）\n' "${service_name}"
+    else
+      printf '  %s\n' "${service_name}"
+    fi
+  done
   printf 'リポジトリ取得・更新=%s 初期設定=%s 環境確認=%s 配置確認=%s ビルド=%s\n' \
     "${RUN_BOOTSTRAP}" "${RUN_INIT_ENV}" "${RUN_DOCTOR}" "${RUN_LAYOUT_CHECK}" "${BUILD_IMAGES}"
   printf '公開方式=%s 自動HTTPS=%s\n' "${PUBLIC_ACCESS_MODE:-direct}" "${AUTO_ENABLE_HTTPS:-1}"
@@ -290,8 +297,10 @@ fi
 
 for service_name in "${target_services[@]}"; do
   case "${service_name}" in
-    infra-cloudflared|app-tanaban)
-      if ! run_new_compose "${service_name}" config --quiet >/dev/null 2>&1; then
+    infra-cloudflared|app-tanaban|app-imagegen|app-recorded-samba)
+      service_dir="$(service_abs_dir "${service_name}")"
+      env_file="$(service_env_file "${service_name}")"
+      if [[ ! -f "${service_dir}/${env_file}" ]] || ! run_new_compose "${service_name}" config --quiet >/dev/null 2>&1; then
         echo "起動設定が不足しています: ${service_name}。対象サービスの README に沿って認証情報を設定してください。" >&2
         exit 1
       fi

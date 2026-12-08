@@ -457,7 +457,7 @@ list_default_services() {
     read -r -a defaults <<<"${SERVICES//$'\n'/ }"
     printf '%s\n' "${defaults[@]}"
   else
-    load_services | awk -F '\t' '$7 != "optional" { print $1 }'
+    load_services | awk -F '\t' '$7 == "" { print $1 }'
   fi
 }
 
@@ -635,6 +635,10 @@ run_new_compose() {
   local -a compose_args
   service_dir="$(service_abs_dir "${service_name}")"
   if [[ "${1:-}" == "up" || "${1:-}" == "create" || "${1:-}" == "run" ]]; then
+    if [[ "${service_name}" == app-imagegen ]] && ! findmnt --mountpoint /mnt/llm-models >/dev/null; then
+      echo '画像生成用の /mnt/llm-models がマウントされていません。' >&2
+      return 1
+    fi
     apply_unified_overrides_for_service "${service_name}" || return 1
     local secrets_check="${service_dir}/scripts/init-secrets.py"
     if [[ -f "${secrets_check}" ]]; then
@@ -651,6 +655,10 @@ run_legacy_compose() {
   shift
   mapfile -t compose_args < <(legacy_compose_args "${service_name}")
   docker compose "${compose_args[@]}" "$@"
+}
+
+service_is_local() {
+  resolve_service_row "$1" | awk -F '\t' '$7 == "local" { found=1 } END { exit(found ? 0 : 1) }'
 }
 
 service_repo_url() {

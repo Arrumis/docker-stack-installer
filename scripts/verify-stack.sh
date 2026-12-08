@@ -352,6 +352,18 @@ if service_requested app-tanaban; then
   fi
 fi
 
+for local_service in app-imagegen app-recorded-samba; do
+  if service_requested "${local_service}"; then
+    if running_services="$(run_new_compose "${local_service}" ps --status running --services)" &&
+       [[ -n "${running_services}" ]]; then
+      printf 'OK %s コンテナ\n' "${local_service}"
+    else
+      printf 'NG %s コンテナ\n' "${local_service}"
+      verify_status=1
+    fi
+  fi
+done
+
 verify_reverse_proxy
 verify_service_ports
 

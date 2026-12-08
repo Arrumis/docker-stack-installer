@@ -48,7 +48,14 @@ selection="$(list_target_services "$@")"
 
 while IFS= read -r service_name; do
   service_dir="$(service_abs_dir "${service_name}")"
-  if [[ -e "${service_dir}/.git" ]]; then
+  if service_is_local "${service_name}"; then
+    if [[ -f "${service_dir}/compose.yaml" ]]; then
+      echo "OK ローカル配置: ${service_name}"
+    else
+      echo "未配置のローカルサービス: ${service_name}"
+      status=1
+    fi
+  elif [[ -e "${service_dir}/.git" ]]; then
     echo "OK リポジトリ: ${service_name}"
   else
     echo "未取得リポジトリ: ${service_name} -> ${service_dir}"

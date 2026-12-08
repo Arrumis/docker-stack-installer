@@ -38,6 +38,14 @@ selection="$(list_target_services "$@")"
 while IFS= read -r service_name; do
   service_dir="$(service_abs_dir "${service_name}")"
 
+  if service_is_local "${service_name}"; then
+    if [[ ! -f "${service_dir}/compose.yaml" ]]; then
+      echo "ローカルサービスの Compose ファイルを配置してください: ${service_name}" >&2
+      exit 1
+    fi
+    echo "ローカル配置を使用: ${service_name}"
+    continue
+  fi
   if [[ ! -e "${service_dir}/.git" ]]; then
     echo "== cloning ${service_name} =="
     clone_repo "${service_name}" "${service_dir}"
