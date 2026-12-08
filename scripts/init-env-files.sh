@@ -13,6 +13,8 @@ if [[ ! -f "${UNIFIED_ENV_FILE}" && -f "${UNIFIED_ENV_EXAMPLE_FILE}" ]]; then
   echo "CREATE unified env: ${UNIFIED_ENV_FILE} from ${UNIFIED_ENV_EXAMPLE_FILE}"
 fi
 
+selection="$(list_target_services "$@")"
+
 while IFS= read -r service_name; do
   service_dir="$(service_abs_dir "${service_name}")"
   env_file="$(service_env_file "${service_name}")"
@@ -40,4 +42,4 @@ while IFS= read -r service_name; do
   else
     echo "SKIP ${service_name}: .env.example not found"
   fi
-done < <(list_target_services "$@")
+done <<<"${selection}"

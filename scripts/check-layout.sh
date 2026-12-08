@@ -7,6 +7,8 @@ source "${SCRIPT_DIR}/common.sh"
 
 status=0
 
+selection="$(list_target_services "$@")"
+
 while IFS= read -r service_name; do
   service_dir="$(service_abs_dir "${service_name}")"
   env_file="$(service_env_file "${service_name}")"
@@ -31,6 +33,6 @@ while IFS= read -r service_name; do
   elif [[ -n "${env_file}" ]]; then
     echo "OK env file: ${service_dir}/${env_file}"
   fi
-done < <(list_target_services "$@")
+done <<<"${selection}"
 
 exit "${status}"

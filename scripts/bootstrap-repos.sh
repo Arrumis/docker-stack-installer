@@ -7,29 +7,13 @@ source "${SCRIPT_DIR}/common.sh"
 
 mkdir -p "${STACK_ROOT}"
 
-github_token() {
-  if [[ -f "${HOME}/.config/gh/hosts.yml" ]]; then
-    awk '/oauth_token:/{print $2; exit}' "${HOME}/.config/gh/hosts.yml"
-    return 0
-  fi
-
-  return 1
-}
-
 git_with_auth() {
-  local token
-
-  if [[ "${CLONE_PROTOCOL}" != "https" ]]; then
+  if [[ "${CLONE_PROTOCOL}" == https ]] && command -v gh >/dev/null && gh auth status --hostname github.com >/dev/null 2>&1; then
+    git -c 'credential.https://github.com.helper=' \
+        -c 'credential.https://github.com.helper=!gh auth git-credential' "$@"
+  else
     git "$@"
-    return
   fi
-
-  if token="$(github_token)" && [[ -n "${token}" ]]; then
-    git -c "url.https://x-access-token:${token}@github.com/.insteadOf=https://github.com/" "$@"
-    return
-  fi
-
-  git "$@"
 }
 
 clone_repo() {
@@ -38,10 +22,9 @@ clone_repo() {
   local repo_url
   repo_url="$(service_repo_url "${service_name}")"
 
-  if command -v gh >/dev/null 2>&1; then
-    gh repo clone "${STACK_GITHUB_OWNER}/$(basename "${service_dir}")" "${service_dir}"
-  else
-    git_with_auth clone "${repo_url}" "${service_dir}"
+  if ! git_with_auth clone "${repo_url}" "${service_dir}"; then
+    echo "取得に失敗しました。取得方式と、非公開リポジトリのアクセス権を確認してください: ${service_name}" >&2
+    return 1
   fi
 }
 
@@ -50,10 +33,12 @@ update_repo() {
   git_with_auth -C "${service_dir}" pull --ff-only
 }
 
+selection="$(list_target_services "$@")"
+
 while IFS= read -r service_name; do
   service_dir="$(service_abs_dir "${service_name}")"
 
-  if [[ ! -d "${service_dir}/.git" ]]; then
+  if [[ ! -e "${service_dir}/.git" ]]; then
     echo "== cloning ${service_name} =="
     clone_repo "${service_name}" "${service_dir}"
     continue
@@ -61,4 +46,4 @@ while IFS= read -r service_name; do
 
   echo "== updating ${service_name} =="
   update_repo "${service_dir}"
-done < <(list_target_services "$@")
+done <<<"${selection}"

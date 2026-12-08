@@ -28,7 +28,8 @@ PGID="${PGID:-1000}"
 BASIC_AUTH_USER="${BASIC_AUTH_USER:-admin}"
 BASIC_AUTH_PASSWORD="${BASIC_AUTH_PASSWORD:-}"
 OPENVPN_ADMIN_PASSWORD="${OPENVPN_ADMIN_PASSWORD:-}"
-EXCLUDED_SERVICES="${EXCLUDED_SERVICES:-}"
+EXCLUDED_SERVICES="${EXCLUDED_SERVICES-$(<"${REPO_ROOT}/repos/default-excluded-services.txt")}"
+AUTO_ENABLE_HTTPS="${AUTO_ENABLE_HTTPS:-1}"
 PREPARE_ONLY=0
 SKIP_VERIFY=0
 
@@ -50,6 +51,7 @@ Options:
   --branch <branch>              docker-stack-installer の branch 記録用です
   --exclude-services <list>      インストールしないDockerを空白区切りで指定します
   --prepare-only                 設定作成とリポジトリ更新だけ行い、Docker 起動はしません
+  --skip-https                   Traefik の証明書自動取得を省略します
   --skip-verify                  起動後の verify-stack.sh を飛ばします
   --basic-auth-password <pw>     Traefik 保護画面の Basic 認証パスワード
   --openvpn-admin-password <pw>  OpenVPN admin パスワードを明示変更します
@@ -106,6 +108,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --prepare-only)
       PREPARE_ONLY=1
+      shift
+      ;;
+    --skip-https)
+      AUTO_ENABLE_HTTPS=0
       shift
       ;;
     --skip-verify)
@@ -166,9 +172,8 @@ STACK_ROOT=${STACK_ROOT}
 STACK_GITHUB_OWNER=${STACK_GITHUB_OWNER}
 CLONE_PROTOCOL=${CLONE_PROTOCOL}
 INSTALLER_BRANCH=${INSTALLER_BRANCH}
-SERVICES="infra-reverse-proxy infra-fail2ban infra-munin app-tategaki app-wordpress app-ttrss app-syncthing app-openvpn app-mirakurun-epgstation"
-EXCLUDED_SERVICES="${EXCLUDED_SERVICES}"
-AUTO_ENABLE_HTTPS=1
+EXCLUDED_SERVICES=$(printf %q "${EXCLUDED_SERVICES}")
+AUTO_ENABLE_HTTPS=${AUTO_ENABLE_HTTPS}
 EOF
   echo "WRITE ${path}"
 }
@@ -204,7 +209,6 @@ configure_default_envs() {
     --email "${LETSENCRYPT_EMAIL}"
     --public-scheme "${PUBLIC_SCHEME}"
     --basic-auth-user "${BASIC_AUTH_USER}"
-    --excluded-services "${EXCLUDED_SERVICES}"
   )
 
   if [[ -n "${BASIC_AUTH_PASSWORD}" ]]; then
@@ -228,7 +232,14 @@ main() {
   echo "開始日時: $(date '+%Y-%m-%d %H:%M:%S %z')"
 
   require_dir "既存 Docker データ" "${HOST_DATA_ROOT}"
-  require_dir "録画ディレクトリ" "${RECORDED_ROOT}"
+  selection="$(
+    export STACK_ENV_FILE=/dev/null UNIFIED_ENV_FILE=/dev/null EXCLUDED_SERVICES
+    source "${REPO_ROOT}/scripts/common.sh"
+    list_target_services
+  )"
+  if grep -Fxq app-mirakurun-epgstation <<<"${selection}"; then
+    require_dir "録画ディレクトリ" "${RECORDED_ROOT}"
+  fi
 
   write_stack_env
   write_stack_service_env

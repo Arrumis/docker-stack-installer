@@ -13,6 +13,8 @@ fi
 
 status=0
 
+selection="$(list_target_services "$@")"
+
 while IFS= read -r service_name; do
   echo "== ${service_name} =="
 
@@ -50,7 +52,7 @@ while IFS= read -r service_name; do
   fi
 
   echo
-done < <(list_target_services "$@")
+done <<<"${selection}"
 
 exit "${status}"
 

@@ -44,15 +44,17 @@ fi
 echo
 
 echo "== リポジトリ =="
+selection="$(list_target_services "$@")"
+
 while IFS= read -r service_name; do
   service_dir="$(service_abs_dir "${service_name}")"
-  if [[ -d "${service_dir}/.git" ]]; then
+  if [[ -e "${service_dir}/.git" ]]; then
     echo "OK リポジトリ: ${service_name}"
   else
     echo "未取得リポジトリ: ${service_name} -> ${service_dir}"
     status=1
   fi
-done < <(list_target_services "$@")
+done <<<"${selection}"
 echo
 
 echo "== network =="

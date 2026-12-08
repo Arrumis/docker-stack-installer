@@ -6,6 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 OUTPUT_FILE="${OUTPUT_FILE:-${REPO_ROOT}/local-install-summary.md}"
+selection="$(list_target_services "$@")"
+mapfile -t target_services <<<"${selection}"
+umask 077
 
 markdown_cell() {
   local value="${1:-}"
@@ -93,8 +96,6 @@ write_env_table "親リポジトリの基本設定" "${STACK_ENV_FILE}"
 write_env_table "統括 env" "${UNIFIED_ENV_FILE}"
 
 printf '## サービス別 env\n\n' >>"${OUTPUT_FILE}"
-
-mapfile -t target_services < <(list_target_services)
 
 service_is_selected() {
   local target="$1"

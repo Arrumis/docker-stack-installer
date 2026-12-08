@@ -25,6 +25,7 @@ fi
 STACK_ROOT="${STACK_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}"
 STACK_GITHUB_OWNER="${STACK_GITHUB_OWNER:-your-github-user}"
 CLONE_PROTOCOL="${CLONE_PROTOCOL:-https}"
+EXCLUDED_SERVICES="${EXCLUDED_SERVICES-$(<"${REPO_ROOT}/repos/default-excluded-services.txt")}"
 
 normalize_stack_path() {
   local path_value="$1"
@@ -66,6 +67,7 @@ env_set_file() {
   local file_path="$1"
   local key="$2"
   local value="$3"
+  local replacement
 
   umask 077
   if [[ ! -f "${file_path}" ]]; then
@@ -73,7 +75,10 @@ env_set_file() {
   fi
 
   if grep -qE "^${key}=" "${file_path}"; then
-    sed -i "s|^${key}=.*|${key}=${value}|" "${file_path}"
+    replacement="${value//\\/\\\\}"
+    replacement="${replacement//&/\\&}"
+    replacement="${replacement//|/\\|}"
+    sed -i "s|^${key}=.*|${key}=${replacement}|" "${file_path}"
   else
     printf '%s=%s\n' "${key}" "${value}" >>"${file_path}"
   fi
@@ -428,7 +433,7 @@ apply_unified_overrides_for_service() {
   while IFS= read -r var_name; do
     key="${var_name#${prefix}}"
     case "${key}" in
-      DATA_SUBDIR|RECORDED_SUBDIR)
+      DATA_SUBDIR|RECORDED_SUBDIR|COMPOSE_OVERRIDE)
         continue
         ;;
     esac
@@ -447,18 +452,12 @@ service_exists() {
 }
 
 list_default_services() {
-  local service
-
   if [[ -n "${SERVICES:-}" ]]; then
-    for service in ${SERVICES}; do
-      if service_exists "${service}"; then
-        printf '%s\n' "${service}"
-      else
-        echo "WARN ignoring unknown service in SERVICES: ${service}" >&2
-      fi
-    done
+    local -a defaults
+    read -r -a defaults <<<"${SERVICES//$'\n'/ }"
+    printf '%s\n' "${defaults[@]}"
   else
-    load_services | awk -F '\t' '{ print $1 }'
+    load_services | awk -F '\t' '$7 != "optional" { print $1 }'
   fi
 }
 
@@ -511,17 +510,20 @@ service_compose_override_file() {
 
   override_key="$(service_env_prefix "${service_name}")__COMPOSE_OVERRIDE"
   if [[ -n "${!override_key:-}" ]]; then
-    printf '%s\n' "${!override_key}"
-    return 0
+    override_file="${!override_key}"
+  else
+    override_file="$(resolve_service_row "${service_name}" | awk -F '\t' '{ print $4 }')"
   fi
-
-  override_file="$(resolve_service_row "${service_name}" | awk -F '\t' '{ print $4 }')"
+  [[ "${override_file}" != none ]] || return 0
 
   if [[ "${service_name}" == "app-mirakurun-epgstation" && "${override_file}" == "auto" ]]; then
     service_dir="$(service_abs_dir "${service_name}")"
-    detected_profile="unknown"
-    if [[ -x "${service_dir}/scripts/detect-tuner-hardware.sh" ]]; then
-      detected_profile="$("${service_dir}/scripts/detect-tuner-hardware.sh" 2>/dev/null || printf 'unknown\n')"
+    detected_profile="${APP_MIRAKURUN_EPGSTATION__TUNER_HARDWARE_PROFILE:-auto}"
+    if [[ "${detected_profile}" == auto ]]; then
+      detected_profile=unknown
+      if [[ -x "${service_dir}/scripts/detect-tuner-hardware.sh" ]]; then
+        detected_profile="$("${service_dir}/scripts/detect-tuner-hardware.sh" 2>/dev/null)" || detected_profile=unknown
+      fi
     fi
 
     case "${detected_profile}" in
@@ -552,6 +554,7 @@ service_compose_override_path() {
     /*)
       if [[ -f "${override_file}" ]]; then
         printf '%s\n' "${override_file}"
+        return
       fi
       ;;
     *)
@@ -559,11 +562,15 @@ service_compose_override_path() {
       # 親リポジトリで実行時互換を吸収する追加設定は REPO_ROOT 側に置く。
       if [[ -f "${service_dir}/${override_file}" ]]; then
         printf '%s\n' "${service_dir}/${override_file}"
+        return
       elif [[ -f "${REPO_ROOT}/${override_file}" ]]; then
         printf '%s\n' "${REPO_ROOT}/${override_file}"
+        return
       fi
       ;;
   esac
+  printf '追加Composeファイルが見つかりません (%s): %s\n' "${service_name}" "${override_file}" >&2
+  return 1
 }
 
 service_legacy_compose_file() {
@@ -590,27 +597,22 @@ service_compose_file() {
 
 service_compose_args() {
   local service_name="$1"
-  local service_dir
-  local env_file
-  local compose_override_path
-
-  apply_unified_overrides_for_service "${service_name}"
+  local service_dir env_file compose_override_path local_override
 
   service_dir="$(service_abs_dir "${service_name}")"
   env_file="$(service_env_file "${service_name}")"
-  compose_override_path="$(service_compose_override_path "${service_name}")"
+  compose_override_path="$(service_compose_override_path "${service_name}")" || return 1
 
+  printf -- "-f\n%s\n" "${service_dir}/compose.yaml"
+  if [[ -n "${compose_override_path}" ]]; then
+    printf -- "-f\n%s\n" "${compose_override_path}"
+  fi
+  local_override="${service_dir}/compose.override.yaml"
+  if [[ -f "${local_override}" && ! "${local_override}" -ef "${compose_override_path}" ]]; then
+    printf -- "-f\n%s\n" "${local_override}"
+  fi
   if [[ -n "${env_file}" && -f "${service_dir}/${env_file}" ]]; then
-    printf -- "-f\n%s\n" "${service_dir}/compose.yaml"
-    if [[ -n "${compose_override_path}" ]]; then
-      printf -- "-f\n%s\n" "${compose_override_path}"
-    fi
     printf -- "--env-file\n%s\n" "${service_dir}/${env_file}"
-  else
-    printf -- "-f\n%s\n" "${service_dir}/compose.yaml"
-    if [[ -n "${compose_override_path}" ]]; then
-      printf -- "-f\n%s\n" "${compose_override_path}"
-    fi
   fi
 }
 
@@ -629,14 +631,19 @@ legacy_compose_args() {
 run_new_compose() {
   local service_name="$1"
   shift
+  local args service_dir
+  local -a compose_args
+  service_dir="$(service_abs_dir "${service_name}")"
   if [[ "${1:-}" == "up" || "${1:-}" == "create" || "${1:-}" == "run" ]]; then
-    local secrets_check="$(service_abs_dir "${service_name}")/scripts/init-secrets.py"
+    apply_unified_overrides_for_service "${service_name}" || return 1
+    local secrets_check="${service_dir}/scripts/init-secrets.py"
     if [[ -f "${secrets_check}" ]]; then
       python3 "${secrets_check}" --check || return 1
     fi
   fi
-  mapfile -t compose_args < <(service_compose_args "${service_name}")
-  docker compose "${compose_args[@]}" "$@"
+  args="$(service_compose_args "${service_name}")" || return 1
+  mapfile -t compose_args <<<"${args}"
+  (cd "${service_dir}" && docker compose "${compose_args[@]}" "$@")
 }
 
 run_legacy_compose() {
@@ -648,15 +655,15 @@ run_legacy_compose() {
 
 service_repo_url() {
   local service_name="$1"
-  local repo_dir
-  repo_dir="$(service_repo_dir "${service_name}")"
+  local repo_name
+  repo_name="$(resolve_service_row "${service_name}" | awk -F '\t' '{ print ($6 == "" ? $2 : $6) }')"
 
   case "${CLONE_PROTOCOL}" in
     ssh)
-      printf 'git@github.com:%s/%s.git\n' "${STACK_GITHUB_OWNER}" "${repo_dir}"
+      printf 'git@github.com:%s/%s.git\n' "${STACK_GITHUB_OWNER}" "${repo_name}"
       ;;
     https)
-      printf 'https://github.com/%s/%s.git\n' "${STACK_GITHUB_OWNER}" "${repo_dir}"
+      printf 'https://github.com/%s/%s.git\n' "${STACK_GITHUB_OWNER}" "${repo_name}"
       ;;
     *)
       echo "Unsupported CLONE_PROTOCOL: ${CLONE_PROTOCOL}" >&2
@@ -665,10 +672,33 @@ service_repo_url() {
   esac
 }
 
+validate_service_names() {
+  local service
+  for service in "$@"; do
+    if ! service_exists "${service}"; then
+      printf '不明なサービス名: %s\n' "${service}" >&2
+      return 1
+    fi
+  done
+}
+
 list_target_services() {
+  local -a excluded=() defaults=()
+  local selection
   if [[ "$#" -gt 0 ]]; then
+    validate_service_names "$@" || return 1
     printf '%s\n' "$@"
-  else
-    list_default_services | filter_excluded_services
+    return
   fi
+
+  read -r -a excluded <<<"${EXCLUDED_SERVICES//$'\n'/ }"
+  local configured_services="${SERVICES:-}"
+  read -r -a defaults <<<"${configured_services//$'\n'/ }"
+  validate_service_names "${excluded[@]}" "${defaults[@]}" || return 1
+  selection="$(list_default_services | filter_excluded_services)" || return 1
+  if [[ -z "${selection}" ]]; then
+    echo "対象サービスがありません。" >&2
+    return 1
+  fi
+  printf '%s\n' "${selection}"
 }

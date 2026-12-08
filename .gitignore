@@ -1,7 +1,9 @@
 .env
 .env.local
 stack.env.local
+stack.env.local.bak.*
 stack.service.env.local
+stack.service.env.local.bak.*
 repos/legacy-services.local.tsv
 local-install-summary.md
 .DS_Store

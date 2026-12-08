@@ -46,6 +46,14 @@ on:
         description: "EPGStation のホスト名"
         required: true
         default: "epgstation.sample.com"
+      excluded_services:
+        description: "除外するサービス名。空欄は既定値、- は除外なし"
+        required: false
+      check_traefik_dashboard:
+        description: "Traefik 管理画面を検査する"
+        type: boolean
+        required: false
+        default: false
       authenticated_check:
         description: "Secretsを使って認証付き検査を行う"
         type: boolean
@@ -101,6 +109,8 @@ jobs:
 
       - name: 公開URLを確認
         env:
+          REQUESTED_EXCLUSIONS: ${{ inputs.excluded_services }}
+          PUBLIC_CHECK_TRAEFIK_DASHBOARD: ${{ inputs.check_traefik_dashboard }}
           REQUIRE_AUTHENTICATED_CHECK: ${{ inputs.authenticated_check }}
           PUBLIC_CHECK_BASIC_AUTH_USER: ${{ secrets.PUBLIC_CHECK_BASIC_AUTH_USER }}
           PUBLIC_CHECK_BASIC_AUTH_PASSWORD: ${{ secrets.PUBLIC_CHECK_BASIC_AUTH_PASSWORD }}
@@ -112,4 +122,9 @@ jobs:
           if [[ "${REQUIRE_AUTHENTICATED_CHECK}" != "true" ]]; then
             unset PUBLIC_CHECK_BASIC_AUTH_USER PUBLIC_CHECK_BASIC_AUTH_PASSWORD
           fi
+          case "${REQUESTED_EXCLUSIONS}" in
+            "") unset EXCLUDED_SERVICES ;;
+            -) export EXCLUDED_SERVICES="" ;;
+            *) export EXCLUDED_SERVICES="${REQUESTED_EXCLUSIONS}" ;;
+          esac
           bash ./scripts/check-public-urls.sh

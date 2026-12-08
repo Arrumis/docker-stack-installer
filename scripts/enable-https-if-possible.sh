@@ -7,7 +7,8 @@ source "${SCRIPT_DIR}/common.sh"
 
 AUTO_ENABLE_HTTPS="${AUTO_ENABLE_HTTPS:-1}"
 
-mapfile -t target_services < <(list_target_services "$@")
+selection="$(list_target_services "$@")"
+mapfile -t target_services <<<"${selection}"
 
 service_requested() {
   local target="$1"
@@ -51,6 +52,11 @@ env_value() {
   fi
 }
 
+if [[ "${PUBLIC_ACCESS_MODE:-direct}" == tunnel ]]; then
+  echo 'Cloudflare Tunnel 構成のため、Traefik の証明書自動取得を省略します。'
+  exit 0
+fi
+
 case "${AUTO_ENABLE_HTTPS}" in
   1|true|TRUE|yes|YES)
     ;;
@@ -81,14 +87,14 @@ echo "== enabling HTTPS for ${domain} =="
 
 if (
   cd "${reverse_proxy_dir}"
-  ./scripts/request-certificates.sh
+  CERTIFICATE_SERVICES="${target_services[*]}" ./scripts/request-certificates.sh
 ); then
   "${SCRIPT_DIR}/configure-default-envs.sh" \
     --domain "${domain}" \
     --root-host "${root_host}" \
     --email "${letsencrypt_email}" \
     --public-scheme https \
-    --excluded-services "${EXCLUDED_SERVICES:-}"
+    "${target_services[@]}"
 
   if service_requested "app-ttrss"; then
     echo "== restarting app-ttrss to apply https public URL =="

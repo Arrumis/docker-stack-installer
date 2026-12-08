@@ -17,7 +17,8 @@ fi
 
 verify_status=0
 VERIFY_RETRY_DELAY="${VERIFY_RETRY_DELAY:-2}"
-mapfile -t target_services < <(list_target_services "$@")
+selection="$(list_target_services "$@")"
+mapfile -t target_services <<<"${selection}"
 PROTECTED_BASIC_AUTH_USER=""
 PROTECTED_BASIC_AUTH_PASSWORD=""
 
@@ -330,6 +331,26 @@ verify_service_ports() {
     check_curl_with_retry "epgstation" 30 curl -fsSI "http://127.0.0.1:${epgstation_port}/"
   fi
 }
+
+if service_requested infra-cloudflared; then
+  if run_new_compose infra-cloudflared ps --status running --services | grep -Fxq cloudflared; then
+    echo 'OK cloudflared コンテナ'
+  else
+    echo 'NG cloudflared コンテナ'
+    verify_status=1
+  fi
+fi
+
+if service_requested app-tanaban; then
+  tanaban_port="$(env_value app-tanaban TANABAN_PORT 8080)"
+  tanaban_status="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${tanaban_port}/" || true)"
+  if run_new_compose app-tanaban ps --status running --services | grep -Fxq gateway && [[ "${tanaban_status}" == 401 ]]; then
+    echo 'OK 棚番帳の認証要求'
+  else
+    echo "NG 棚番帳の認証要求: ${tanaban_status:-接続失敗}"
+    verify_status=1
+  fi
+fi
 
 verify_reverse_proxy
 verify_service_ports

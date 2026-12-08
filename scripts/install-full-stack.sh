@@ -10,17 +10,19 @@ RUN_INIT_ENV=1
 RUN_DOCTOR=1
 RUN_LAYOUT_CHECK=1
 BUILD_IMAGES=1
+PLAN_ONLY=0
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/install-full-stack.sh [options] [service ...]
+使い方: ./scripts/install-full-stack.sh [オプション] [サービス名 ...]
 
-Options:
+オプション:
   --skip-bootstrap   関連リポジトリの取得または更新を行いません
-  --skip-init-env    Do not create missing .env.local files
-  --skip-doctor      Skip doctor.sh
-  --skip-check       Skip check-layout.sh
-  --no-build         Run docker compose up -d without --build
+  --skip-init-env    設定ファイルの初期化を省略します
+  --skip-doctor      ホストとDockerの確認を省略します
+  --skip-check       サービスの配置確認を省略します
+  --no-build         イメージのビルドを省略します
+  --plan             対象サービスと実行予定を表示します
 EOF
 }
 
@@ -42,6 +44,10 @@ while [[ $# -gt 0 ]]; do
       RUN_LAYOUT_CHECK=0
       shift
       ;;
+    --plan)
+      PLAN_ONLY=1
+      shift
+      ;;
     --no-build)
       BUILD_IMAGES=0
       shift
@@ -56,7 +62,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-mapfile -t target_services < <(list_target_services "$@")
+selection="$(list_target_services "$@")"
+mapfile -t target_services <<<"${selection}"
+
+if [[ "${PLAN_ONLY}" -eq 1 ]]; then
+  printf '対象サービス\n  %s\n' "${target_services[*]}"
+  printf 'リポジトリ取得・更新=%s 初期設定=%s 環境確認=%s 配置確認=%s ビルド=%s\n' \
+    "${RUN_BOOTSTRAP}" "${RUN_INIT_ENV}" "${RUN_DOCTOR}" "${RUN_LAYOUT_CHECK}" "${BUILD_IMAGES}"
+  printf '公開方式=%s 自動HTTPS=%s\n' "${PUBLIC_ACCESS_MODE:-direct}" "${AUTO_ENABLE_HTTPS:-1}"
+  exit 0
+fi
 
 run_service_script_if_present() {
   local service_name="$1"
@@ -238,11 +253,6 @@ postinstall_service() {
   local openvpn_admin_password
 
   case "${service_name}" in
-    infra-reverse-proxy)
-      if docker compose -f "$(service_abs_dir "${service_name}")/compose.yaml" --env-file "$(service_abs_dir "${service_name}")/$(service_env_file "${service_name}")" exec -T nginx-proxy nginx -t >/dev/null 2>&1; then
-        docker compose -f "$(service_abs_dir "${service_name}")/compose.yaml" --env-file "$(service_abs_dir "${service_name}")/$(service_env_file "${service_name}")" exec -T nginx-proxy nginx -s reload
-      fi
-      ;;
     app-openvpn)
       service_dir="$(service_abs_dir "${service_name}")"
       env_file="$(service_env_file "${service_name}")"
@@ -263,20 +273,31 @@ postinstall_service() {
 }
 
 if [[ "${RUN_BOOTSTRAP}" -eq 1 ]]; then
-  "${SCRIPT_DIR}/bootstrap-repos.sh"
+  "${SCRIPT_DIR}/bootstrap-repos.sh" "${target_services[@]}"
 fi
 
 if [[ "${RUN_INIT_ENV}" -eq 1 ]]; then
-  "${SCRIPT_DIR}/init-env-files.sh"
+  "${SCRIPT_DIR}/init-env-files.sh" "${target_services[@]}"
 fi
 
 if [[ "${RUN_DOCTOR}" -eq 1 ]]; then
-  "${SCRIPT_DIR}/doctor.sh"
+  "${SCRIPT_DIR}/doctor.sh" "${target_services[@]}"
 fi
 
 if [[ "${RUN_LAYOUT_CHECK}" -eq 1 ]]; then
   "${SCRIPT_DIR}/check-layout.sh" "${target_services[@]}"
 fi
+
+for service_name in "${target_services[@]}"; do
+  case "${service_name}" in
+    infra-cloudflared|app-tanaban)
+      if ! run_new_compose "${service_name}" config --quiet >/dev/null 2>&1; then
+        echo "起動設定が不足しています: ${service_name}。対象サービスの README に沿って認証情報を設定してください。" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
 
 for service_name in "${target_services[@]}"; do
   service_dir="$(service_abs_dir "${service_name}")"
@@ -288,11 +309,14 @@ for service_name in "${target_services[@]}"; do
   preinstall_service "${service_name}"
 
   echo "== starting ${service_name} =="
+  compose_up_args=(up -d)
   if [[ "${BUILD_IMAGES}" -eq 1 ]]; then
-    run_new_compose "${service_name}" up -d --build
-  else
-    run_new_compose "${service_name}" up -d
+    compose_up_args+=(--build)
   fi
+  if [[ "${service_name}" == app-tanaban ]]; then
+    compose_up_args+=(--wait)
+  fi
+  run_new_compose "${service_name}" "${compose_up_args[@]}"
 
   postinstall_service "${service_name}"
 done

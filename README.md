@@ -17,10 +17,13 @@
 - `app-syncthing`: ファイル同期機能
 - `app-openvpn`: 遠隔接続サーバー（既定では除外、テイルスケールを常用）
 - `app-mirakurun-epgstation`: テレビ視聴と番組録画の管理機能
+- `app-tanaban`: 棚番帳。非公開リポジトリから明示指定で導入
 
-既定では `infra-cloudflared`、`app-ttrss`、`app-openvpn` を起動対象から外します。
-クラウドフレアトンネルを使う場合は、`infra-cloudflared/.env.local`へトークンを設定してから
-`EXCLUDED_SERVICES`から`infra-cloudflared`を外します。
+既定では `infra-cloudflared`、`app-ttrss`、`app-openvpn` を除外します。
+`stack.env.local` の `EXCLUDED_SERVICES` で変更できます。
+`EXCLUDED_SERVICES=""` は既定対象のすべてを選びます。
+サービス名をコマンドに明示すると、そのサービスだけを処理します。
+棚番帳は明示指定または `SERVICES` による指定で対象にできます。
 
 ## 最短手順
 
@@ -47,7 +50,7 @@ bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates c
 - 永続データの保存先
 - 録画ファイルの保存先
 - 簡易認証のユーザー名とパスワード
-- 遠隔接続サーバーの管理者パスワード
+- OpenVPN を選んだ場合の管理者パスワード
 - 今回インストールしないサービス
 
 分からない項目は入力確定キーで既定値を使えます。
@@ -71,9 +74,49 @@ bash -lc 'set -e; sudo apt-get update; sudo apt-get install -y ca-certificates c
 
 ```bash
 cd ~/docker-stack/docker-stack-installer
-nano stack.service.env.local
+vim stack.service.env.local
 ./scripts/run-full-stack.sh
 ```
+
+### 起動対象を事前に確認する
+
+```bash
+./scripts/run-full-stack.sh --plan
+./scripts/run-full-stack.sh --plan --no-build app-tategaki
+```
+
+`--prepare-only` はパッケージ導入、Docker グループ設定、リポジトリ取得、設定作成まで進みます。
+`--plan` は取得済みのインストーラで、対象サービスと実行予定を表示します。
+
+### Cloudflare Tunnel 経由で公開する
+
+最短手順の末尾に `--public-access tunnel --prepare-only` を追加して準備します。
+GitHub で `infra-cloudflared` を取得できる認証が必要です。
+取得後に `infra-cloudflared/.env.local` にトークンを設定し、Cloudflare 側で公開ホスト名と
+Traefik の Tunnel 用入口を対応付けます。その後 `./scripts/run-full-stack.sh` を実行します。
+この方式では公開 URL は HTTPS になり、Traefik の自動証明書取得は省略されます。
+既存設定から切り替える場合は `stack.env.local` に `PUBLIC_ACCESS_MODE=tunnel` を記入します。
+
+### 棚番帳を追加する
+
+```bash
+./scripts/bootstrap-repos.sh app-tanaban
+(cd ../app-tanaban && ./scripts/setup.sh)
+vim ../app-tanaban/.env
+./scripts/run-full-stack.sh --skip-bootstrap app-tanaban
+```
+
+GitHub の `tanaban` へのアクセス権が必要です。既定の 8080 番を使うサービスがある場合は
+`TANABAN_PORT` を変更します。HTTPS で公開する場合は `TANABAN_ORIGIN` に外部オリジン、
+Traefik の `.env.local` に `TANABAN_HOST` と `TANABAN_GATEWAY_UPSTREAM` を設定します。
+棚番帳の SQLite は専用ボリュームに保存されます。旧構成から移行する場合は別途、
+既存 SQLite のバックアップを取り、移行先で読み取れることを確認してから切り替えます。
+
+### ホスト固有の Compose 設定
+
+サービス配下の `compose.override.yaml` は、基本設定やインストーラ指定の追加設定の後に
+読み込まれます。チューナーを独自に指定済みの場合は
+`APP_MIRAKURUN_EPGSTATION__COMPOSE_OVERRIDE=none` で自動選択を無効にできます。
 
 ## 変更する値
 
@@ -137,7 +180,8 @@ less local-install-summary.md
 ./scripts/verify-stack.sh
 ```
 
-公開アドレスを確認します。
+公開アドレスを確認します。除外設定に従い、サービス名を渡すと対象を絞れます。
+Traefik 管理画面も検査する場合は `PUBLIC_CHECK_TRAEFIK_DASHBOARD=true` を指定します。
 
 ```bash
 ./scripts/check-public-urls.sh
@@ -146,7 +190,7 @@ less local-install-summary.md
 ## 補足
 
 - 過去のコミット内容は`docs/COMMIT_HISTORY_JA.md`の日本語メモで確認できます。
-- この親リポジトリだけで完結するのではなく、各サービス用リポジトリと合わせて使います。
+- 各サービス固有の設定は、それぞれのリポジトリで管理します。
 - 個別サービスの細かい設定は、それぞれの説明書と`.env.example`を確認します。
 
 ## 安全な運用への変更

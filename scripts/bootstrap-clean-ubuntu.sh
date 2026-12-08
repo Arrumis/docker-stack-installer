@@ -7,6 +7,8 @@ USER_HOME="${USER_HOME:-${HOME}}"
 STACK_ROOT="${STACK_ROOT:-${USER_HOME}/docker-stack}"
 STACK_GITHUB_OWNER="${STACK_GITHUB_OWNER:-your-github-user}"
 CLONE_PROTOCOL="${CLONE_PROTOCOL:-https}"
+umask 077
+
 # raw.githubusercontent.com から直接実行したブランチと、取得するブランチを合わせる。
 # 通常運用では main を使い、検証ブランチを使う場合だけ --branch で明示する。
 INSTALLER_BRANCH="${INSTALLER_BRANCH:-main}"
@@ -14,13 +16,13 @@ DOMAIN="${DOMAIN:-}"
 ROOT_HOST="${ROOT_HOST:-}"
 LETSENCRYPT_EMAIL="${LETSENCRYPT_EMAIL:-}"
 PUBLIC_SCHEME="${PUBLIC_SCHEME:-http}"
-EXCLUDED_SERVICES="${EXCLUDED_SERVICES:-}"
 OPENVPN_ADMIN_PASSWORD="${OPENVPN_ADMIN_PASSWORD:-}"
 BASIC_AUTH_USER="${BASIC_AUTH_USER:-admin}"
 BASIC_AUTH_PASSWORD="${BASIC_AUTH_PASSWORD:-}"
 HOST_DATA_ROOT="${HOST_DATA_ROOT:-}"
 RECORDED_ROOT="${RECORDED_ROOT:-}"
 AUTO_ENABLE_HTTPS="${AUTO_ENABLE_HTTPS:-1}"
+PUBLIC_ACCESS_MODE="${PUBLIC_ACCESS_MODE:-direct}"
 INSTALLER_DIR="${INSTALLER_DIR:-${STACK_ROOT}/docker-stack-installer}"
 SKIP_INSTALL="${SKIP_INSTALL:-0}"
 SKIP_VERIFY="${SKIP_VERIFY:-0}"
@@ -87,6 +89,7 @@ usage() {
   --basic-auth-password <pw>     保護された管理画面の Basic 認証パスワードです
   --host-data-root <path>        永続データの親ディレクトリです
   --recorded-root <path>         録画ファイルの親ディレクトリです
+  --public-access <direct|tunnel> 公開方式です（既定は direct）
   --skip-https                   HTTPS 自動昇格を行いません
   --skip-install                 リポジトリと設定の準備後にインストールせず止めます
   --skip-verify                  最後の verify-stack.sh を省略します
@@ -160,6 +163,10 @@ while [[ $# -gt 0 ]]; do
       PREPARE_ONLY=1
       SKIP_INSTALL=1
       shift
+      ;;
+    --public-access)
+      PUBLIC_ACCESS_MODE="$2"
+      shift 2
       ;;
     --skip-https)
       AUTO_ENABLE_HTTPS=0
@@ -311,6 +318,18 @@ print_available_services() {
   ' "${services_file}" >/dev/tty
 }
 
+case "${PUBLIC_ACCESS_MODE}" in
+  direct) ;;
+  tunnel)
+    PUBLIC_SCHEME=https
+    AUTO_ENABLE_HTTPS=0
+    ;;
+  *)
+    echo "--public-access は direct または tunnel を指定してください。" >&2
+    exit 1
+    ;;
+esac
+
 if [[ "${GUIDED}" -eq 1 ]]; then
   if [[ ! -r /dev/tty ]]; then
     echo "--guided は対話入力できる端末で実行してください。" >&2
@@ -337,10 +356,12 @@ EOF
 
   clear_guided_screen "2. WordPress を出すルートホスト名"
   prompt_value ROOT_HOST "WordPress を出すルートホスト名" "${ROOT_HOST}"
-  clear_guided_screen "3. Let's Encrypt 通知メール"
-  prompt_value LETSENCRYPT_EMAIL "Let's Encrypt 通知メール" "${LETSENCRYPT_EMAIL}"
-  clear_guided_screen "4. 公開URLの方式"
-  prompt_value PUBLIC_SCHEME "公開URLの方式 http または https" "${PUBLIC_SCHEME}"
+  if [[ "${PUBLIC_ACCESS_MODE}" == direct ]]; then
+    clear_guided_screen "3. Let's Encrypt 通知メール"
+    prompt_value LETSENCRYPT_EMAIL "Let's Encrypt 通知メール" "${LETSENCRYPT_EMAIL}"
+    clear_guided_screen "4. 公開URLの方式"
+    prompt_value PUBLIC_SCHEME "公開URLの方式 http または https" "${PUBLIC_SCHEME}"
+  fi
   clear_guided_screen "5. 保存先ディレクトリ"
   cat >/dev/tty <<'EOF'
 永続データの親ディレクトリ:
@@ -362,10 +383,6 @@ EOF
   if [[ -z "${BASIC_AUTH_PASSWORD}" ]]; then
     clear_guided_screen "7. 管理画面 Basic 認証パスワード"
     prompt_secret_confirm BASIC_AUTH_PASSWORD "管理画面 Basic 認証パスワード。空なら自動生成"
-  fi
-  if [[ -z "${OPENVPN_ADMIN_PASSWORD}" ]]; then
-    clear_guided_screen "8. OpenVPN 管理者パスワード"
-    prompt_secret_confirm OPENVPN_ADMIN_PASSWORD "OpenVPN 管理者パスワード。空なら既存設定を維持して変更しない"
   fi
 fi
 
@@ -442,11 +459,24 @@ else
   git -C "${INSTALLER_DIR}" pull --ff-only origin "${INSTALLER_BRANCH}"
 fi
 
+if [[ ! -v EXCLUDED_SERVICES ]]; then
+  EXCLUDED_SERVICES="$(<"${INSTALLER_DIR}/repos/default-excluded-services.txt")"
+  if [[ "${PUBLIC_ACCESS_MODE}" == tunnel ]]; then
+    read -r -a default_exclusions <<<"${EXCLUDED_SERVICES}"
+    EXCLUDED_SERVICES=""
+    for excluded_service in "${default_exclusions[@]}"; do
+      if [[ "${excluded_service}" != infra-cloudflared ]]; then
+        EXCLUDED_SERVICES+="${EXCLUDED_SERVICES:+ }${excluded_service}"
+      fi
+    done
+  fi
+fi
+
 if [[ "${GUIDED}" -eq 1 ]]; then
   clear_guided_screen "9. インストールしないDocker"
   cat >/dev/tty <<'EOF'
 ここには「今回は入れないサービス名」を空白区切りで書きます。
-空のまま Enter なら、下の一覧を全部インストールします。
+Enter で表示中の除外設定を使います。除外を空にするには「-」を入力します。
 
 現在の管理対象:
 EOF
@@ -457,7 +487,14 @@ EOF
   app-openvpn app-syncthing
 
 EOF
-  prompt_value EXCLUDED_SERVICES "インストールしないDocker。空なら全部対象" "${EXCLUDED_SERVICES}"
+  prompt_value EXCLUDED_SERVICES "インストールしないサービス" "${EXCLUDED_SERVICES}"
+  if [[ "${EXCLUDED_SERVICES}" == - ]]; then
+    EXCLUDED_SERVICES=""
+  fi
+  read -r -a excluded_services <<<"${EXCLUDED_SERVICES}"
+  if [[ -z "${OPENVPN_ADMIN_PASSWORD}" && " ${excluded_services[*]} " != *" app-openvpn "* ]]; then
+    prompt_secret_confirm OPENVPN_ADMIN_PASSWORD "OpenVPN 管理者パスワード。空なら既存設定を維持します"
+  fi
 
   if [[ "${PREPARE_ONLY}" -eq 0 ]]; then
     clear_guided_screen "10. インストール開始確認"
@@ -471,14 +508,18 @@ EOF
   fi
 fi
 
-cat >"${INSTALLER_DIR}/stack.env.local" <<EOF
-STACK_ROOT=${STACK_ROOT}
-STACK_GITHUB_OWNER=${STACK_GITHUB_OWNER}
-CLONE_PROTOCOL=${CLONE_PROTOCOL}
-INSTALLER_BRANCH=${INSTALLER_BRANCH}
-EXCLUDED_SERVICES="${EXCLUDED_SERVICES}"
-AUTO_ENABLE_HTTPS=${AUTO_ENABLE_HTTPS}
-EOF
+(
+  cd "${INSTALLER_DIR}"
+  export STACK_ENV_FILE=/dev/null UNIFIED_ENV_FILE=/dev/null EXCLUDED_SERVICES
+  source ./scripts/common.sh
+  list_target_services >/dev/null
+)
+(
+  umask 077
+  printf 'STACK_ROOT=%q\nSTACK_GITHUB_OWNER=%q\nCLONE_PROTOCOL=%q\nINSTALLER_BRANCH=%q\nEXCLUDED_SERVICES=%q\nAUTO_ENABLE_HTTPS=%q\nPUBLIC_ACCESS_MODE=%q\n' \
+    "${STACK_ROOT}" "${STACK_GITHUB_OWNER}" "${CLONE_PROTOCOL}" "${INSTALLER_BRANCH}" \
+    "${EXCLUDED_SERVICES}" "${AUTO_ENABLE_HTTPS}" "${PUBLIC_ACCESS_MODE}" >"${INSTALLER_DIR}/stack.env.local"
+)
 
 env_set_file_local() {
   local file_path="$1"
@@ -486,9 +527,14 @@ env_set_file_local() {
   local value="$3"
 
   [[ -n "${value}" ]] || return 0
+  printf -v value '%q' "${value}"
 
   if grep -qE "^${key}=" "${file_path}" 2>/dev/null; then
-    sed -i "s|^${key}=.*|${key}=${value}|" "${file_path}"
+    local replacement
+    replacement="${value//\\/\\\\}"
+    replacement="${replacement//&/\\&}"
+    replacement="${replacement//|/\\|}"
+    sed -i "s|^${key}=.*|${key}=${replacement}|" "${file_path}"
   else
     printf '%s=%s\n' "${key}" "${value}" >>"${file_path}"
   fi
@@ -524,7 +570,7 @@ shell_quote() {
 }
 
 repo_cmd_prefix="cd $(shell_quote "${INSTALLER_DIR}")"
-configure_cmd="${repo_cmd_prefix} && ./scripts/configure-default-envs.sh --domain $(shell_quote "${DOMAIN}") --root-host $(shell_quote "${ROOT_HOST}") --email $(shell_quote "${LETSENCRYPT_EMAIL}") --public-scheme $(shell_quote "${PUBLIC_SCHEME}") --excluded-services $(shell_quote "${EXCLUDED_SERVICES}") --basic-auth-user $(shell_quote "${BASIC_AUTH_USER}")"
+configure_cmd="${repo_cmd_prefix} && ./scripts/configure-default-envs.sh --domain $(shell_quote "${DOMAIN}") --root-host $(shell_quote "${ROOT_HOST}") --email $(shell_quote "${LETSENCRYPT_EMAIL}") --public-scheme $(shell_quote "${PUBLIC_SCHEME}") --basic-auth-user $(shell_quote "${BASIC_AUTH_USER}")"
 if [[ -n "${BASIC_AUTH_PASSWORD}" ]]; then
   configure_cmd="${configure_cmd} --basic-auth-password $(shell_quote "${BASIC_AUTH_PASSWORD}")"
 fi
@@ -535,7 +581,7 @@ fi
 run_with_docker_group "${repo_cmd_prefix} && ./scripts/bootstrap-repos.sh"
 run_with_docker_group "${repo_cmd_prefix} && ./scripts/init-env-files.sh"
 
-if [[ "${GUIDED}" -eq 1 ]]; then
+if [[ -n "${DOMAIN}" || -n "${HOST_DATA_ROOT}" || -n "${RECORDED_ROOT}" ]]; then
   unified_env_path="${INSTALLER_DIR}/stack.service.env.local"
   env_set_file_local "${unified_env_path}" "GLOBAL__DOMAIN" "${DOMAIN}"
   env_set_file_local "${unified_env_path}" "GLOBAL__ROOT_HOST" "${ROOT_HOST}"

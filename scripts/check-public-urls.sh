@@ -88,16 +88,37 @@ traefik_host="$(env_value "${reverse_proxy_env}" "TRAEFIK_HOST" "traefik.${domai
 mirakurun_host="$(env_value "${reverse_proxy_env}" "MIRAKURUN_HOST" "mirakurun.${domain}")"
 epgrec_host="$(env_value "${reverse_proxy_env}" "EPGREC_HOST" "epgrec.${domain}")"
 epgstation_host="$(env_value "${reverse_proxy_env}" "EPGSTATION_HOST" "${epgrec_host}")"
+tanaban_host="$(env_value "${reverse_proxy_env}" "TANABAN_HOST" "")"
 basic_auth_user="${PUBLIC_CHECK_BASIC_AUTH_USER:-$(env_value "${reverse_proxy_env}" "BASIC_AUTH_USER" "")}"
 basic_auth_password="${PUBLIC_CHECK_BASIC_AUTH_PASSWORD:-$(env_value "${reverse_proxy_env}" "BASIC_AUTH_PASSWORD" "")}"
 
-check_url "wordpress" "https://${root_host}/"
-check_url "ttrss" "https://${ttrss_host}/tt-rss/"
-check_url "munin" "https://${munin_host}/" 1 "${basic_auth_user}" "${basic_auth_password}"
-check_url "tategaki" "https://${tategaki_host}/"
-check_url "syncthing" "https://${syncthing_host}/"
-check_url "openvpn" "https://${openvpn_host}/"
-check_url "traefik" "https://${traefik_host}/dashboard/" 1 "${basic_auth_user}" "${basic_auth_password}"
-check_url "mirakurun" "https://${mirakurun_host}/" 1 "${basic_auth_user}" "${basic_auth_password}"
-check_url "epgrec" "https://${epgrec_host}/" 1 "${basic_auth_user}" "${basic_auth_password}"
-check_url "epgstation" "https://${epgstation_host}/" 1 "${basic_auth_user}" "${basic_auth_password}"
+selection="$(list_target_services "$@")"
+status=0
+for service_name in ${selection}; do
+  case "${service_name}" in
+    app-wordpress) check_url "wordpress" "https://${root_host}/" || status=1 ;;
+    app-ttrss) check_url "ttrss" "https://${ttrss_host}/tt-rss/" || status=1 ;;
+    infra-munin) check_url "munin" "https://${munin_host}/" 1 "${basic_auth_user}" "${basic_auth_password}" || status=1 ;;
+    app-tanaban)
+      if [[ -n "${tanaban_host}" ]]; then
+        check_url "tanaban" "https://${tanaban_host}/" 1 || status=1
+      fi
+      ;;
+    app-tategaki) check_url "tategaki" "https://${tategaki_host}/" || status=1 ;;
+    app-syncthing) check_url "syncthing" "https://${syncthing_host}/" || status=1 ;;
+    app-openvpn) check_url "openvpn" "https://${openvpn_host}/" || status=1 ;;
+    infra-reverse-proxy)
+      if [[ "${PUBLIC_CHECK_TRAEFIK_DASHBOARD:-false}" == true ]]; then
+        check_url "traefik" "https://${traefik_host}/dashboard/" 1 "${basic_auth_user}" "${basic_auth_password}" || status=1
+      fi
+      ;;
+    app-mirakurun-epgstation)
+      check_url "mirakurun" "https://${mirakurun_host}/" 1 "${basic_auth_user}" "${basic_auth_password}" || status=1
+      check_url "epgrec" "https://${epgrec_host}/" 1 "${basic_auth_user}" "${basic_auth_password}" || status=1
+      if [[ "${epgstation_host}" != "${epgrec_host}" ]]; then
+        check_url "epgstation" "https://${epgstation_host}/" 1 "${basic_auth_user}" "${basic_auth_password}" || status=1
+      fi
+      ;;
+  esac
+done
+exit "${status}"

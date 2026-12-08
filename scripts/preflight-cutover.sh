@@ -15,6 +15,8 @@ docker_ps_lines() {
   docker ps --format '{{.Names}}\t{{.Ports}}'
 }
 
+selection="$(list_target_services "$@")"
+
 while IFS= read -r service_name; do
   echo "== ${service_name} =="
 
@@ -51,4 +53,4 @@ while IFS= read -r service_name; do
   done < <(printf '%s\n' "${ports}")
 
   echo
-done < <(list_target_services "$@")
+done <<<"${selection}"
